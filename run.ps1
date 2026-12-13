@@ -19,8 +19,15 @@ $files | Out-File -Encoding ascii sources.txt
 & $javacCmd -d bin "@sources.txt"
 
 if ($LASTEXITCODE -eq 0) {
-    Write-Host "[2/2] Launching Smart Car Simulator..." -ForegroundColor Green
-    & $javaCmd -cp bin com.smartcar.main.Main
+    $classpath = "bin"
+    if (Test-Path "lib") {
+        $jars = Get-ChildItem -Path "lib" -Filter "*.jar"
+        if ($jars.Count -gt 0) {
+            $classpath = "bin;lib\*"
+        }
+    }
+    Write-Host "[2/2] Launching Smart Car Simulator (cp: $classpath)..." -ForegroundColor Green
+    & $javaCmd -cp $classpath com.smartcar.main.Main
 } else {
     Write-Host "[ERROR] Compilation failed!" -ForegroundColor Red
 }

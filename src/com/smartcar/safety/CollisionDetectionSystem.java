@@ -2,7 +2,11 @@ package com.smartcar.safety;
 
 import com.smartcar.common.SafetyFeature;
 import com.smartcar.exception.SafetyViolationException;
+import com.smartcar.model.AlertSeverity;
 import com.smartcar.model.Car;
+import com.smartcar.model.EngineStatus;
+import com.smartcar.monitoring.AlertManager;
+import com.smartcar.monitoring.VehicleMonitorManager;
 import com.smartcar.util.InputValidator;
 import com.smartcar.util.SystemLogger;
 
@@ -12,12 +16,19 @@ import com.smartcar.util.SystemLogger;
 public class CollisionDetectionSystem extends SafetyFeature {
     private final Car car;
     private final AirbagSystem airbagSystem;
+    private AlertManager alertManager;
+    private VehicleMonitorManager monitorManager;
 
     public CollisionDetectionSystem(Car car, AirbagSystem airbagSystem) {
         super("Collision Detection & Mitigation System");
         this.car = car;
         this.airbagSystem = airbagSystem;
         this.active = true;
+    }
+
+    public void setAlertAndMonitorManagers(AlertManager alertManager, VehicleMonitorManager monitorManager) {
+        this.alertManager = alertManager;
+        this.monitorManager = monitorManager;
     }
 
     @Override
@@ -27,9 +38,6 @@ public class CollisionDetectionSystem extends SafetyFeature {
         }
     }
 
-    /**
-     * Interactively tests collision scenarios.
-     */
     public void simulateCollisionInteractive() {
         System.out.println("\n--- COLLISION DETECTION SENSOR SIMULATOR ---");
         System.out.printf("Current Speed: %.1f km/h%n", car.getCurrentSpeed());
@@ -63,20 +71,30 @@ public class CollisionDetectionSystem extends SafetyFeature {
         System.out.println("Bumper proximity sensors recorded minor contact.");
         System.out.println("Notice: Airbags WILL NOT deploy for minor bumps (preserving safety and cost).");
         System.out.println("Action: Please slow down and inspect vehicle exterior.");
-        SystemLogger.logWarning("Minor vehicle contact detected.");
+        if (alertManager != null) {
+            alertManager.raiseAlert("MINOR_COLLISION", AlertSeverity.MEDIUM, "Minor bumper contact detected.");
+        } else {
+            SystemLogger.logWarning("Minor vehicle contact detected.");
+        }
     }
 
     private void handleSevereCollision() {
         this.alertTriggered = true;
         System.out.println("\n[CRASH DETECTED]: HIGH G-FORCE IMPACT OCCURRED!");
-        SystemLogger.logAlert("Severe collision detected!");
+        if (alertManager != null) {
+            alertManager.raiseAlert("SEVERE_COLLISION", AlertSeverity.CRITICAL, "Severe high-G collision detected!");
+        } else {
+            SystemLogger.logAlert("Severe collision detected!");
+        }
 
-        // Trigger Airbags
         airbagSystem.deployAirbags();
-
-        // Perform Emergency Stopping
         car.setCurrentSpeed(0.0);
         car.getEngine().setRunning(false);
+        car.getEngine().setStatus(EngineStatus.EMERGENCY_SHUTDOWN);
+
+        if (monitorManager != null) {
+            monitorManager.stopMonitoring();
+        }
         System.out.println("[AUTOMATIC RESPONSE]: Fuel pump shut off, engine stalled, emergency brakes locked.");
     }
 }

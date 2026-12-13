@@ -1,7 +1,6 @@
 @echo off
 setlocal
 
-REM Auto-detect javac from JDK installations if available
 set "JAVAC_EXE=javac"
 set "JAVA_EXE=java"
 
@@ -26,6 +25,11 @@ if %ERRORLEVEL% NEQ 0 (
     exit /b %ERRORLEVEL%
 )
 
+set "CP=bin"
+if exist "lib\*.jar" (
+    set "CP=bin;lib\*"
+)
+
 echo [2/2] Launching Smart Car Simulator...
-"%JAVA_EXE%" -cp bin com.smartcar.main.Main
+"%JAVA_EXE%" -cp "%CP%" com.smartcar.main.Main
 pause

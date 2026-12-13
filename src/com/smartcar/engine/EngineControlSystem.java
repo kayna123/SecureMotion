@@ -4,22 +4,34 @@ import com.smartcar.common.BaseCarSystem;
 import com.smartcar.exception.SafetyViolationException;
 import com.smartcar.model.Car;
 import com.smartcar.model.Gear;
+import com.smartcar.monitoring.VehicleMonitorManager;
 import com.smartcar.util.SystemLogger;
 
 /**
  * Controller service for starting and stopping vehicle engine.
- * Enforces safety conditions: unlocked car, sufficient fuel, park/neutral gear, and zero speed on stop.
+ * Enforces safety conditions and manages background monitoring lifecycle.
  */
 public class EngineControlSystem extends BaseCarSystem {
     private final Car car;
+    private VehicleMonitorManager monitorManager;
 
     public EngineControlSystem(Car car) {
         super("Engine Control System");
         this.car = car;
     }
 
+    public EngineControlSystem(Car car, VehicleMonitorManager monitorManager) {
+        super("Engine Control System");
+        this.car = car;
+        this.monitorManager = monitorManager;
+    }
+
+    public void setMonitorManager(VehicleMonitorManager monitorManager) {
+        this.monitorManager = monitorManager;
+    }
+
     /**
-     * Starts the engine after validating safety checks.
+     * Starts the engine after validating safety checks and starts background monitoring.
      */
     public void startEngine() throws SafetyViolationException {
         if (!car.isUnlocked()) {
@@ -42,6 +54,11 @@ public class EngineControlSystem extends BaseCarSystem {
         System.out.println("\n[ENGINE]: VROOOM! Engine started successfully.");
         System.out.println("Current RPM: " + car.getEngine().getRpm() + " | Temp: " + car.getEngine().getTemperatureCelsius() + " deg C");
 
+        if (monitorManager != null) {
+            monitorManager.startMonitoring();
+            System.out.println("[MONITOR]: Background vehicle, drowsiness, TPMS, and DB logging threads started.");
+        }
+
         if (!car.getDriverSeatbelt().isFastened()) {
             System.out.println("[!] SAFETY ADVISORY: Driver seatbelt is NOT fastened! Please buckle up before driving.");
             SystemLogger.logWarning("Engine running without driver seatbelt fastened.");
@@ -49,7 +66,7 @@ public class EngineControlSystem extends BaseCarSystem {
     }
 
     /**
-     * Stops the engine safely.
+     * Stops the engine safely and shuts down background monitoring tasks.
      */
     public void stopEngine() throws SafetyViolationException {
         if (!car.getEngine().isRunning()) {
@@ -62,6 +79,12 @@ public class EngineControlSystem extends BaseCarSystem {
 
         car.getEngine().setRunning(false);
         this.active = false;
+
+        if (monitorManager != null) {
+            monitorManager.stopMonitoring();
+            System.out.println("[MONITOR]: All background monitoring threads stopped gracefully.");
+        }
+
         SystemLogger.log("Engine stopped safely.");
         System.out.println("\n[ENGINE]: Engine turned OFF safely.");
     }
