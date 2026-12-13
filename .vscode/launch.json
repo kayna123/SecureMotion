@@ -1,0 +1,21 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "java",
+            "name": "SmartCarSafetySystem (Main)",
+            "request": "launch",
+            "mainClass": "com.smartcar.main.Main",
+            "projectName": "SmartCarSafetySystem",
+            "console": "integratedTerminal"
+        },
+        {
+            "type": "java",
+            "name": "SmartCarTestSuite",
+            "request": "launch",
+            "mainClass": "com.smartcar.test.SmartCarTestSuite",
+            "projectName": "SmartCarSafetySystem",
+            "console": "integratedTerminal"
+        }
+    ]
+}

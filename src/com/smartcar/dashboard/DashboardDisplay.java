@@ -11,7 +11,7 @@ import java.util.Map;
 
 /**
  * Renders the vehicle instrument cluster and central infotainment dashboard.
- * Demonstrates Map/HashMap usage from the Java Collections Framework.
+ * Uses HashMap collections for telemetry display.
  */
 public class DashboardDisplay implements Displayable {
     private final Car car;
@@ -22,14 +22,10 @@ public class DashboardDisplay implements Displayable {
 
     @Override
     public void displayStatus() {
-        // Collect quick telemetry status into a HashMap (Demonstrating Collections)
-        Map<String, String> statusMap = new HashMap<>();
-        statusMap.put("VIN", car.getVin());
+        Map<String, String> statusMap = new HashMap<>(car.getComponentInfoMap());
         statusMap.put("Central Lock", car.isUnlocked() ? "UNLOCKED" : "LOCKED");
-        statusMap.put("Engine", car.getEngine().isRunning() ? "RUNNING (800 RPM)" : "OFF (0 RPM)");
-        statusMap.put("Current Gear", car.getCurrentGear().toString());
-        statusMap.put("Vehicle Speed", String.format("%.1f km/h (Limit: %.0f km/h)", car.getCurrentSpeed(), car.getSpeedLimit()));
-        statusMap.put("Fuel Gauge", String.format("%.1f%% (%.1f L)", car.getFuelTank().getFuelPercentage(), car.getFuelTank().getRemainingLitres()));
+        statusMap.put("Engine RPM", car.getEngine().isRunning() ? car.getEngine().getRpm() + " RPM" : "0 RPM (OFF)");
+        statusMap.put("Speed Limit", String.format("%.0f km/h (Violations: %d)", car.getSpeedLimit(), car.getSpeedViolationCount()));
         statusMap.put("Driver Seatbelt", car.getDriverSeatbelt().isFastened() ? "FASTENED (SAFE)" : "UNFASTENED (ALERT!)");
         statusMap.put("Headlights", car.getHeadlights().isOn() ? "ON (" + car.getHeadlights().getBeamMode() + ")" : "OFF");
         statusMap.put("Side Mirrors", car.getLeftMirror().isFolded() ? "FOLDED" : "UNFOLDED");
@@ -43,13 +39,12 @@ public class DashboardDisplay implements Displayable {
         statusMap.put("Service Status", String.format("%.0f / 10,000 km", car.getKilometersSinceLastService()));
 
         System.out.println("\n" + StringFormatter.createHeader("LIVE INSTRUMENT CLUSTER & VEHICLE DASHBOARD"));
-        System.out.println("+--------------------------------------------------+");
+        System.out.println("+---------------------------------------------------------+");
         for (Map.Entry<String, String> entry : statusMap.entrySet()) {
-            System.out.printf("| %-18s : %-27s |%n", entry.getKey(), entry.getValue());
+            System.out.printf("| %-20s : %-32s |%n", entry.getKey(), entry.getValue());
         }
-        System.out.println("+--------------------------------------------------+");
+        System.out.println("+---------------------------------------------------------+");
 
-        // Doors telemetry
         System.out.println("\n[DOOR SENSORS]:");
         for (Door d : car.getDoors()) {
             System.out.printf("  %-25s -> %s, %s%n",
@@ -58,14 +53,12 @@ public class DashboardDisplay implements Displayable {
                     d.isOpen() ? "OPEN" : "CLOSED");
         }
 
-        // Tyres telemetry
         System.out.println("\n[TYRE PRESSURE TELEMETRY (30-35 PSI Nominal)]:");
         for (Tyre t : car.getTyres()) {
             System.out.printf("  %-15s : %4.1f PSI [%s]%n",
-                    t.getPosition(), t.getCurrentPressurePsi(), t.getPressureStatus());
+                    t.getPosition(), t.getCurrentPressurePsi(), t.getTyreStatus().name());
         }
 
-        // Active warnings / alerts banner
         System.out.println("\n[ACTIVE WARNINGS & ALERTS]:");
         boolean anyWarning = false;
         if (!car.getDriverSeatbelt().isFastened()) {
@@ -73,7 +66,7 @@ public class DashboardDisplay implements Displayable {
             anyWarning = true;
         }
         if (car.getFuelTank().isLowFuel()) {
-            System.out.println("  * [!] Low fuel warning (" + car.getFuelTank().getFuelPercentage() + "%)!");
+            System.out.println("  * [!] Low fuel warning (" + String.format("%.1f%%", car.getFuelTank().getFuelPercentage()) + ")!");
             anyWarning = true;
         }
         if (car.getCurrentSpeed() > car.getSpeedLimit()) {
@@ -82,7 +75,7 @@ public class DashboardDisplay implements Displayable {
         }
         for (Tyre t : car.getTyres()) {
             if (!t.isNormalPressure()) {
-                System.out.println("  * [!] Tyre issue: " + t.getPosition() + " " + t.getPressureStatus());
+                System.out.println("  * [!] Tyre issue: " + t.getPosition() + " [" + t.getTyreStatus().name() + "]");
                 anyWarning = true;
             }
         }
@@ -98,7 +91,6 @@ public class DashboardDisplay implements Displayable {
             System.out.println("  No active warnings. All safety systems nominal.");
         }
 
-        // Display recent events
         SystemLogger.printRecentLogs();
     }
 }
