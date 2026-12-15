@@ -6,15 +6,13 @@
             "name": "SmartCarSafetySystem (Main)",
             "request": "launch",
             "mainClass": "com.smartcar.main.Main",
-            "projectName": "SmartCarSafetySystem",
             "console": "integratedTerminal"
         },
         {
             "type": "java",
             "name": "SmartCarTestSuite",
             "request": "launch",
-            "mainClass": "com.smartcar.test.SmartCarTestSuite",
-            "projectName": "SmartCarSafetySystem",
+            "mainClass": "com.smartcar.main.SmartCarTestSuite",
             "console": "integratedTerminal"
         }
     ]

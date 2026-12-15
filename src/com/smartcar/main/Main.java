@@ -1,10 +1,9 @@
 package com.smartcar.main;
 
-import com.smartcar.controller.CarMenuController;
 import com.smartcar.database.DBConnection;
-import com.smartcar.logging.AppLogger;
+import com.smartcar.util.AppLogger;
 import com.smartcar.model.Car;
-import com.smartcar.security.PinAuthenticationSystem;
+import com.smartcar.features.PinAuthenticationSystem;
 import com.smartcar.util.StringFormatter;
 
 /**

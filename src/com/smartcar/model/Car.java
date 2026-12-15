@@ -268,7 +268,7 @@ public class Car {
         info.put("Engine Temp", String.format("%.1f C", this.engine.getTemperatureCelsius()));
         info.put("Oil Level", String.format("%.1f%%", this.engine.getOilLevelPercent()));
         info.put("Battery Health", String.format("%.1f%%", this.engine.getBatteryHealthPercent()));
-        info.put("Gear", GearType.fromGear(this.currentGear).name());
+        info.put("Gear", this.currentGear.name());
         info.put("Speed", String.format("%.1f km/h", this.currentSpeed));
         info.put("Fuel", String.format("%.1f%%", this.fuelTank.getFuelPercentage()));
         info.put("Eye Status", this.eyeStatus.name());

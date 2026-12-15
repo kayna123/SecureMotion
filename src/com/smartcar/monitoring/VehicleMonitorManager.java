@@ -1,23 +1,20 @@
 package com.smartcar.monitoring;
 
-import com.smartcar.database.VehicleDAO;
-import com.smartcar.drowsiness.DriverDrowsinessSystem;
-import com.smartcar.logging.AppLogger;
-import com.smartcar.maintenance.TyrePressureMonitoringSystem;
+import com.smartcar.database.CarDAO;
+import com.smartcar.database.DBConnection;
+import com.smartcar.features.DriverDrowsinessSystem;
+import com.smartcar.features.SpeedLimitSystem;
+import com.smartcar.features.TyrePressureMonitoringSystem;
 import com.smartcar.model.AlertSeverity;
 import com.smartcar.model.Car;
-import com.smartcar.safety.SpeedLimitSystem;
-import java.util.concurrent.ExecutorService;
+import com.smartcar.util.AppLogger;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Coordinates all background monitoring threads using ScheduledExecutorService
- * and ExecutorService. Starts when the engine starts and shuts down gracefully
- * when the engine stops or the application exits.
+ * Simple multithreading coordinator using a single ScheduledExecutorService
+ * and lambda expressions for background safety & telemetry tasks.
  */
 public class VehicleMonitorManager {
     private final Car car;
@@ -25,14 +22,12 @@ public class VehicleMonitorManager {
     private final DriverDrowsinessSystem drowsinessSystem;
     private final TyrePressureMonitoringSystem tpms;
     private final SpeedLimitSystem speedLimitSystem;
-    private final VehicleDAO vehicleDAO;
+    private final CarDAO carDAO = new CarDAO();
 
-    private final AtomicBoolean monitoringActive = new AtomicBoolean(false);
-    private final AtomicBoolean lowFuelAlertRaised = new AtomicBoolean(false);
-    private final AtomicInteger monitorCycles = new AtomicInteger(0);
-
+    private volatile boolean monitoringActive = false;
+    private boolean lowFuelAlertRaised = false;
+    private int monitorCycles = 0;
     private ScheduledExecutorService scheduler;
-    private ExecutorService dbExecutor;
 
     public VehicleMonitorManager(
             Car car,
@@ -45,119 +40,84 @@ public class VehicleMonitorManager {
         this.drowsinessSystem = drowsinessSystem;
         this.tpms = tpms;
         this.speedLimitSystem = speedLimitSystem;
-        this.vehicleDAO = new VehicleDAO();
     }
 
-    /**
-     * Starts background monitoring tasks safely, preventing duplicate thread pools.
-     */
     public synchronized void startMonitoring() {
         if (!car.getEngine().isRunning()) {
             AppLogger.warn("Attempted to start monitoring while engine is OFF.");
             return;
         }
-        if (!monitoringActive.compareAndSet(false, true)) {
+        if (monitoringActive) {
             AppLogger.info("Background monitoring already active; duplicate start prevented.");
             return;
         }
 
-        scheduler = Executors.newScheduledThreadPool(3, runnable -> {
-            Thread t = new Thread(runnable, "CarMonitor-Worker");
+        monitoringActive = true;
+
+        // Lambda ThreadFactory creates daemon worker threads
+        scheduler = Executors.newScheduledThreadPool(2, task -> {
+            Thread t = new Thread(task, "CarMonitor-Worker");
             t.setDaemon(true);
             return t;
         });
 
-        dbExecutor = Executors.newSingleThreadExecutor(runnable -> {
-            Thread t = new Thread(runnable, "CarDB-Logger");
-            t.setDaemon(true);
-            return t;
-        });
+        // Schedule background safety tasks using lambda expressions
+        scheduleEvery(1, 2, () -> monitorVehicleState());
+        scheduleEvery(1, 1, () -> drowsinessSystem.tickBackgroundMonitor());
+        scheduleEvery(1, 3, () -> tpms.evaluateTyreAlerts(false, true));
+        scheduleEvery(2, 5, () -> syncToDatabase());
 
-        // Task 1: Vehicle Monitoring (Speed, Fuel, Engine Status, Movement)
-        scheduler.scheduleAtFixedRate(() -> {
-            try {
-                if (!car.getEngine().isRunning()) {
-                    return;
-                }
-                monitorVehicleState();
-            } catch (Exception e) {
-                AppLogger.error("VehicleMonitor error: " + e.getMessage());
-            }
-        }, 1, 2, TimeUnit.SECONDS);
-
-        // Task 2: Driver Drowsiness Monitoring
-        scheduler.scheduleAtFixedRate(() -> {
-            try {
-                if (!car.getEngine().isRunning()) {
-                    return;
-                }
-                drowsinessSystem.tickBackgroundMonitor();
-            } catch (Exception e) {
-                AppLogger.error("DrowsinessMonitor error: " + e.getMessage());
-            }
-        }, 1, 1, TimeUnit.SECONDS);
-
-        // Task 3: Tyre Pressure Monitoring
-        scheduler.scheduleAtFixedRate(() -> {
-            try {
-                if (!car.getEngine().isRunning()) {
-                    return;
-                }
-                tpms.evaluateTyreAlerts(false, true);
-            } catch (Exception e) {
-                AppLogger.error("TyreMonitor error: " + e.getMessage());
-            }
-        }, 1, 3, TimeUnit.SECONDS);
-
-        // Task 4: Asynchronous Database Logging
-        scheduler.scheduleAtFixedRate(() -> {
-            if (dbExecutor != null && !dbExecutor.isShutdown()) {
-                dbExecutor.submit(() -> {
-                    alertManager.flushPendingAlertsToDatabase();
-                    if (car.getEngine().isRunning()) {
-                        vehicleDAO.saveVehicleLog(car);
-                    }
-                });
-            }
-        }, 2, 4, TimeUnit.SECONDS);
-
-        AppLogger.info("Background monitoring started (ScheduledExecutorService + ExecutorService).");
+        AppLogger.info("Background monitoring started (ScheduledExecutorService).");
     }
 
-    private void monitorVehicleState() {
-        monitorCycles.incrementAndGet();
+    private void scheduleEvery(long initialDelaySec, long periodSec, Runnable task) {
+        scheduler.scheduleAtFixedRate(() -> {
+            try {
+                if (car.getEngine().isRunning()) {
+                    task.run();
+                }
+            } catch (Exception e) {
+                AppLogger.error("Monitor task error: " + e.getMessage());
+            }
+        }, initialDelaySec, periodSec, TimeUnit.SECONDS);
+    }
 
-        // Monitor overspeeding without spamming duplicate alerts
+    private synchronized void monitorVehicleState() {
+        monitorCycles++;
         speedLimitSystem.evaluateSpeed(false);
 
-        // Monitor fuel level with duplicate suppression
         if (car.getFuelTank().isLowFuel()) {
-            if (lowFuelAlertRaised.compareAndSet(false, true)) {
+            if (!lowFuelAlertRaised) {
+                lowFuelAlertRaised = true;
                 alertManager.raiseAlert(
                         "LOW_FUEL",
                         AlertSeverity.HIGH,
                         String.format("Low fuel detected: %.1f%% remaining.", car.getFuelTank().getFuelPercentage()));
             }
         } else {
-            lowFuelAlertRaised.set(false);
+            lowFuelAlertRaised = false;
         }
 
-        // Simulate realistic small fuel consumption and distance progression if moving
         if (car.isMoving()) {
-            double speed = car.getCurrentSpeed();
-            double deltaKm = speed / 3600.0 * 2.0; // 2 seconds of movement
-            double deltaFuel = deltaKm / 15.0;     // ~15 km/L baseline
+            double deltaKm = car.getCurrentSpeed() / 3600.0 * 2.0;
+            double deltaFuel = deltaKm / 15.0;
             car.recordTripSegment(deltaKm, deltaFuel);
         }
     }
 
-    /**
-     * Gracefully shuts down all monitoring executors and flushes remaining queued alerts.
-     */
-    public synchronized void stopMonitoring() {
-        if (!monitoringActive.compareAndSet(true, false)) {
+    private void syncToDatabase() {
+        if (DBConnection.isOfflineMode()) {
             return;
         }
+        alertManager.flushPendingAlertsToDatabase();
+        carDAO.saveVehicleLog(car);
+    }
+
+    public synchronized void stopMonitoring() {
+        if (!monitoringActive) {
+            return;
+        }
+        monitoringActive = false;
 
         if (scheduler != null) {
             scheduler.shutdown();
@@ -168,33 +128,17 @@ public class VehicleMonitorManager {
             } catch (InterruptedException e) {
                 scheduler.shutdownNow();
                 Thread.currentThread().interrupt();
-                AppLogger.warn("Interrupted while stopping monitoring scheduler.");
             }
         }
-
-        if (dbExecutor != null) {
-            // Flush any final queued alerts before shutting down DB logger
-            dbExecutor.submit(() -> alertManager.flushPendingAlertsToDatabase());
-            dbExecutor.shutdown();
-            try {
-                if (!dbExecutor.awaitTermination(3, TimeUnit.SECONDS)) {
-                    dbExecutor.shutdownNow();
-                }
-            } catch (InterruptedException e) {
-                dbExecutor.shutdownNow();
-                Thread.currentThread().interrupt();
-                AppLogger.warn("Interrupted while stopping DB logging executor.");
-            }
-        }
-
+        alertManager.flushPendingAlertsToDatabase();
         AppLogger.info("All background monitoring tasks shut down gracefully.");
     }
 
     public boolean isMonitoringActive() {
-        return monitoringActive.get();
+        return monitoringActive;
     }
 
-    public int getMonitorCycles() {
-        return monitorCycles.get();
+    public synchronized int getMonitorCycles() {
+        return monitorCycles;
     }
 }

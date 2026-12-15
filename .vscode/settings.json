@@ -6,7 +6,6 @@
         "lib/**/*.jar"
     ],
     "java.import.exclusions": [
-        "**/SecureMotion/**",
         "**/bin/**",
         "**/.git/**"
     ]

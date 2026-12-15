@@ -1,10 +1,11 @@
 package com.smartcar.monitoring;
 
-import com.smartcar.database.SafetyAlertDAO;
+import com.smartcar.database.CarDAO;
+import com.smartcar.database.DBConnection;
 import com.smartcar.model.AlertSeverity;
 import com.smartcar.model.Car;
 import com.smartcar.model.SafetyAlert;
-import com.smartcar.util.SystemLogger;
+import com.smartcar.util.AppLogger;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
@@ -12,51 +13,55 @@ import java.util.PriorityQueue;
 import java.util.Queue;
 
 /**
- * Central thread-safe alert dispatcher using Queue (FIFO pending DB writes)
- * and PriorityQueue (highest-severity alerts prioritized first).
+ * Central thread-safe alert dispatcher using Queue (FIFO pending DB writes),
+ * PriorityQueue (highest severity first), and Java 8+ lambda expressions.
  */
 public class AlertManager {
     private final Car car;
-    private final SafetyAlertDAO alertDAO;
+    private final CarDAO carDAO;
     private final Queue<SafetyAlert> pendingDbQueue;
     private final PriorityQueue<SafetyAlert> criticalPriorityQueue;
     private final List<SafetyAlert> alertHistory;
 
     public AlertManager(Car car) {
         this.car = car;
-        this.alertDAO = new SafetyAlertDAO();
+        this.carDAO = new CarDAO();
         this.pendingDbQueue = new LinkedList<>();
         this.criticalPriorityQueue = new PriorityQueue<>();
         this.alertHistory = new ArrayList<>();
     }
 
-    /**
-     * Raises a new alert, enqueues it for async DB persistence and priority handling.
-     */
     public synchronized SafetyAlert raiseAlert(String type, AlertSeverity severity, String message) {
         SafetyAlert alert = new SafetyAlert(type, severity, message, car.getCurrentSpeed());
         pendingDbQueue.offer(alert);
         criticalPriorityQueue.offer(alert);
         alertHistory.add(alert);
-        SystemLogger.logAlert(type + " [" + severity + "]: " + message);
+        AppLogger.logAlert(type + " [" + severity + "]: " + message);
         return alert;
     }
 
     /**
-     * Drains all pending alerts from the FIFO queue and persists them to MySQL.
-     * Called asynchronously by the background logging worker.
+     * Flushes queued alerts to MySQL when database is online.
      */
     public int flushPendingAlertsToDatabase() {
+        if (DBConnection.isOfflineMode()) {
+            return 0;
+        }
         int flushed = 0;
         while (true) {
             SafetyAlert next;
             synchronized (this) {
-                next = pendingDbQueue.poll();
+                next = pendingDbQueue.peek();
             }
             if (next == null) {
                 break;
             }
-            alertDAO.saveAlert(car.getVin(), next);
+            if (!carDAO.saveAlert(car.getVin(), next)) {
+                break; // Stop immediately if DB becomes unreachable
+            }
+            synchronized (this) {
+                pendingDbQueue.poll();
+            }
             flushed++;
         }
         return flushed;
@@ -71,28 +76,29 @@ public class AlertManager {
     }
 
     /**
-     * Returns prioritized alerts ordered from CRITICAL down to LOW without clearing history.
+     * Returns alerts sorted from CRITICAL down to LOW using a lambda Comparator.
      */
     public synchronized List<SafetyAlert> getPrioritizedAlerts() {
-        PriorityQueue<SafetyAlert> copy = new PriorityQueue<>(criticalPriorityQueue);
-        List<SafetyAlert> sorted = new ArrayList<>();
-        while (!copy.isEmpty()) {
-            sorted.add(copy.poll());
-        }
-        return sorted;
+        return alertHistory.stream()
+                .sorted((a, b) -> a.compareTo(b))
+                .toList();
     }
 
     /**
-     * Returns in-memory alert history combined with DB history if MySQL is connected.
+     * Filters alerts by severity using a lambda predicate.
      */
+    public synchronized List<SafetyAlert> getAlertsBySeverity(AlertSeverity severity) {
+        return alertHistory.stream()
+                .filter(alert -> alert.getSeverity() == severity)
+                .toList();
+    }
+
     public List<SafetyAlert> getCombinedAlertHistory() {
-        List<SafetyAlert> dbAlerts = alertDAO.getAllAlerts(car.getVin());
+        List<SafetyAlert> dbAlerts = carDAO.getAllAlerts(car.getVin());
         if (!dbAlerts.isEmpty()) {
             return dbAlerts;
         }
-        synchronized (this) {
-            return new ArrayList<>(alertHistory);
-        }
+        return getInMemoryHistory();
     }
 
     public synchronized List<SafetyAlert> getInMemoryHistory() {

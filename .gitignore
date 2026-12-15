@@ -3,3 +3,4 @@ bin/
 logs/
 reports/*.txt
 .vscode/
+config/db.properties
