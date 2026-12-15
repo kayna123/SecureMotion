@@ -2,16 +2,23 @@ package com.smartcar.database;
 
 import com.smartcar.util.AppLogger;
 import com.smartcar.util.DatabaseException;
+import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.sql.Connection;
+import java.sql.Driver;
 import java.sql.DriverManager;
+import java.sql.DriverPropertyInfo;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
+import java.util.logging.Logger;
 
 /**
  * Simplified JDBC helper managing MySQL connections, lambda-based queries/updates,
@@ -22,13 +29,31 @@ public class DBConnection {
     private static final String CONFIG_PATH = "config/db.properties";
 
     private static String driverClass = "com.mysql.cj.jdbc.Driver";
-    private static String url = "jdbc:mysql://localhost:3306/smart_car_safety";
+    private static String url = "jdbc:mysql://localhost:3306/smart_car_safety1";
     private static String user = "root";
-    private static String password = "";
+    private static String password = "dbms";
     private static boolean configLoaded = false;
     private static volatile boolean offlineMode = false;
     private static volatile boolean offlineLogged = false;
     private static String lastStatusMessage = "Not tested yet";
+    private static volatile boolean driverLoaded = false;
+    private static URLClassLoader driverClassLoader;
+
+    private static final class DriverShim implements Driver {
+        private final Driver delegate;
+
+        DriverShim(Driver delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override public Connection connect(String u, Properties info) throws SQLException { return delegate.connect(u, info); }
+        @Override public boolean acceptsURL(String u) throws SQLException { return delegate.acceptsURL(u); }
+        @Override public DriverPropertyInfo[] getPropertyInfo(String u, Properties info) throws SQLException { return delegate.getPropertyInfo(u, info); }
+        @Override public int getMajorVersion() { return delegate.getMajorVersion(); }
+        @Override public int getMinorVersion() { return delegate.getMinorVersion(); }
+        @Override public boolean jdbcCompliant() { return delegate.jdbcCompliant(); }
+        @Override public Logger getParentLogger() throws SQLFeatureNotSupportedException { return delegate.getParentLogger(); }
+    }
 
     private DBConnection() {}
 
@@ -49,7 +74,10 @@ public class DBConnection {
     }
 
     public static synchronized void loadConfig() {
-        loadConfig(CONFIG_PATH);
+        String resolvedPath = new File(CONFIG_PATH).exists()
+                ? CONFIG_PATH
+                : (new File("SecureMotion/" + CONFIG_PATH).exists() ? "SecureMotion/" + CONFIG_PATH : CONFIG_PATH);
+        loadConfig(resolvedPath);
     }
 
     public static synchronized void loadConfig(String path) {
@@ -71,6 +99,36 @@ public class DBConnection {
         }
     }
 
+    private static synchronized void ensureDriverLoaded() throws ClassNotFoundException, SQLException {
+        if (driverLoaded) {
+            return;
+        }
+        try {
+            Class.forName(driverClass);
+            driverLoaded = true;
+            return;
+        } catch (ClassNotFoundException originalError) {
+            File libDir = new File("lib").isDirectory() ? new File("lib") : new File("SecureMotion/lib");
+            File[] jars = libDir.isDirectory() ? libDir.listFiles((dir, name) -> name.endsWith(".jar")) : null;
+            if (jars == null || jars.length == 0) {
+                throw originalError;
+            }
+            try {
+                URL[] urls = new URL[jars.length];
+                for (int i = 0; i < jars.length; i++) {
+                    urls[i] = jars[i].toURI().toURL();
+                }
+                driverClassLoader = new URLClassLoader(urls, DBConnection.class.getClassLoader());
+                Class<?> clazz = Class.forName(driverClass, true, driverClassLoader);
+                Driver driver = (Driver) clazz.getDeclaredConstructor().newInstance();
+                DriverManager.registerDriver(new DriverShim(driver));
+                driverLoaded = true;
+            } catch (ReflectiveOperationException | IOException loadErr) {
+                throw originalError;
+            }
+        }
+    }
+
     /**
      * Opens a JDBC Connection and updates offline/online status cleanly.
      */
@@ -79,7 +137,7 @@ public class DBConnection {
             loadConfig();
         }
         try {
-            Class.forName(driverClass);
+            ensureDriverLoaded();
             Connection conn = DriverManager.getConnection(url, user, password);
             offlineMode = false;
             offlineLogged = false;

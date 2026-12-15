@@ -1,8 +1,8 @@
 -- Smart Car Safety System - Complete MySQL Database Setup Script
 -- Run this script in MySQL Workbench or MySQL CLI before connecting from Java.
 
-CREATE DATABASE IF NOT EXISTS smart_car_safety;
-USE smart_car_safety;
+CREATE DATABASE IF NOT EXISTS smart_car_safety1;
+USE smart_car_safety1;
 
 -- 1. Car Details
 CREATE TABLE IF NOT EXISTS car_details (
