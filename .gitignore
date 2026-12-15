@@ -1,5 +1,5 @@
-SmartCarSafetySystem/config/db.properties
-SmartCarSafetySystem/bin/
-SmartCarSafetySystem/logs/
-SmartCarSafetySystem/.vscode/
+config/db.properties
+bin/
 logs/
+reports/*.txt
+.vscode/
